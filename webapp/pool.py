@@ -339,6 +339,11 @@ class SwitchPool:
 
     # ------------------------------------------------------------------ views
 
+    def log(self, kind: str, message: str) -> None:
+        """Record an application-level event into the same feed as pool events."""
+        with self._cv:
+            self._log(kind, message)
+
     def _log(self, kind: str, message: str) -> None:
         self._event_seq += 1
         self._events.appendleft(

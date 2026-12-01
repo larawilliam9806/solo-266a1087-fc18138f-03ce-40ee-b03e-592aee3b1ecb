@@ -12,9 +12,17 @@ const STATE_LABEL = {
   suspended: "已挂起",
   committing: "提交中",
   aborting: "回滚中",
+  handing_over: "交班登记中",
+  handed_over: "已交班",
   committed: "已提交",
   aborted: "已回滚",
   failed: "失败",
+};
+
+const TODO_LABEL = {
+  pending: "待处理",
+  confirmed: "已确认入库",
+  revoked: "已撤销",
 };
 
 const SLOT_LABEL = {
@@ -43,6 +51,10 @@ const EVENT_LABEL = {
   "switch-succeeded": "换号成功",
   "switch-failed": "换号失败",
   timeout: "等待超时",
+  "handover-registered": "交班登记",
+  "handover-failed": "交班失败",
+  "todo-confirmed": "确认入库",
+  "todo-revoked": "撤销待办",
 };
 
 const EVENT_CLASS = {
@@ -50,6 +62,10 @@ const EVENT_CLASS = {
   "switch-failed": "bad",
   probing: "warn",
   "switch-accepted": "info",
+  "handover-registered": "ok",
+  "handover-failed": "bad",
+  "todo-confirmed": "ok",
+  "todo-revoked": "warn",
 };
 
 let latest = null;
@@ -106,6 +122,7 @@ async function poll() {
 function render(state) {
   renderHeader(state);
   renderJobs(state);
+  renderTodos(state);
   renderSwitch(state);
   renderSlots(state);
   renderOrders(state);
@@ -135,6 +152,7 @@ function renderJobs(state) {
   box.innerHTML = state.jobs.map((job) => {
     const pending = ["suspended", "committing", "aborting"].includes(job.state);
     const canCommit = job.state === "suspended";
+    const canHandover = job.state === "suspended";
     const acct = job.account
       ? `账号 <b>${esc(job.account)}</b>`
       : `<span class="muted">账号待定</span>`;
@@ -161,6 +179,41 @@ function renderJobs(state) {
         <div class="job-actions">
           <button class="primary" data-commit="${job.id}" ${canCommit ? "" : "disabled"}>提交</button>
           <button class="danger" data-abort="${job.id}" ${pending ? "" : "disabled"}>回滚</button>
+          <button class="warn" data-handover="${job.id}" title="转为交班待办并释放该连接" ${canHandover ? "" : "disabled"}>交班</button>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+function renderTodos(state) {
+  const box = $("#todos");
+  const count = state.pending_todos || 0;
+  const badge = $("#todo-count");
+  badge.textContent = `待处理 ${count}`;
+  badge.className = "pill " + (count ? "warn" : "neutral");
+  const todos = state.todos || [];
+  if (!todos.length) {
+    box.innerHTML = `<div class="muted" style="padding:6px 2px">暂无交班待办。挂起一笔入库后点“交班”即可登记。</div>`;
+    return;
+  }
+  box.innerHTML = todos.map((todo) => {
+    const pending = todo.status === "pending";
+    const statePill = `<span class="state ${esc(todo.status)}">${esc(TODO_LABEL[todo.status] || todo.status)}</span>`;
+    return `
+      <div class="todo ${esc(todo.status)}">
+        <div class="job-head">
+          <span class="job-title">订单 ${esc(todo.order_no)}</span>
+          ${statePill}
+        </div>
+        <div class="job-meta">
+          <span>经手账号 <b>${esc(todo.db_user)}</b>（${esc(todo.account)}）</span>
+          ${todo.note ? `<span>备注：${esc(todo.note)}</span>` : ""}
+          <span>交班于 ${esc(ago(todo.created_at))}</span>
+          ${todo.decided_at ? `<span>处理于 ${esc(ago(todo.decided_at))}</span>` : ""}
+        </div>
+        <div class="job-actions">
+          <button class="primary" data-todo-confirm="${esc(todo.order_no)}" ${pending ? "" : "disabled"}>确认入库</button>
+          <button class="danger" data-todo-revoke="${esc(todo.order_no)}" ${pending ? "" : "disabled"}>撤销</button>
         </div>
       </div>`;
   }).join("");
@@ -287,6 +340,13 @@ function noteValue() {
 }
 
 document.addEventListener("click", (event) => {
+  const handover = event.target.closest("[data-handover]");
+  if (handover) {
+    if (!confirm("交班将把该挂起入库转为交班待办并释放它占用的连接，原订单不会提交。继续？")) return;
+    act(() => api(`/api/jobs/${handover.dataset.handover}/handover`, { method: "POST" }),
+        "已交班：待办留给下一班，连接已释放");
+    return;
+  }
   const commit = event.target.closest("[data-commit]");
   if (commit) {
     act(() => api(`/api/jobs/${commit.dataset.commit}/commit`, { method: "POST" }), "已提交该笔入库");
@@ -295,6 +355,19 @@ document.addEventListener("click", (event) => {
   const abort = event.target.closest("[data-abort]");
   if (abort) {
     act(() => api(`/api/jobs/${abort.dataset.abort}/abort`, { method: "POST" }), "已回滚该笔入库");
+    return;
+  }
+  const todoConfirm = event.target.closest("[data-todo-confirm]");
+  if (todoConfirm) {
+    act(() => api(`/api/todos/${encodeURIComponent(todoConfirm.dataset.todoConfirm)}/confirm`,
+                  { method: "POST" }), "已按交班待办确认入库");
+    return;
+  }
+  const todoRevoke = event.target.closest("[data-todo-revoke]");
+  if (todoRevoke) {
+    if (!confirm("撤销后该交班待办不会写入正式订单表，继续？")) return;
+    act(() => api(`/api/todos/${encodeURIComponent(todoRevoke.dataset.todoRevoke)}/revoke`,
+                  { method: "POST" }), "已撤销该交班待办");
   }
 });
 
@@ -339,6 +412,10 @@ $("#switch-dsn").addEventListener("input", (event) => {
 });
 
 $("#btn-reset").addEventListener("click", () => {
+  if (latest && latest.pending_todos > 0) {
+    toast(`还有 ${latest.pending_todos} 笔交班待办未处理，请先确认入库或撤销后再重置`, "bad");
+    return;
+  }
   if (!confirm("重置会回滚所有挂起事务、恢复旧账号并清空本次演练记录，继续？")) return;
   act(() => api("/api/reset", { method: "POST" }), "演练已重置");
 });
