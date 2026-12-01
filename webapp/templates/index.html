@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>订单库换号演练台</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>订单库换号演练台</h1>
+      <span class="sub">两连接上限 · 挂起事务 · 实际账号核对</span>
+    </div>
+    <div class="top-actions">
+      <span id="conn-badge" class="badge">连接 0 / 2</span>
+      <button id="btn-reset" class="ghost" title="中断所有挂起事务并恢复旧账号">重置演练</button>
+    </div>
+  </header>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <main class="grid">
+    <section class="card span-2">
+      <div class="card-head">
+        <h2>值班操作</h2>
+        <span class="hint">挂起两笔入库事务后分别提交，核对每笔实际使用的账号</span>
+      </div>
+      <div class="row">
+        <button id="btn-job-a" class="primary">挂起入库 A</button>
+        <button id="btn-job-b" class="primary">挂起入库 B</button>
+        <input id="job-note" type="text" maxlength="120" placeholder="备注（可选），如：A 笔订单入库">
+        <button id="btn-job-queued" class="ghost" title="两笔都挂起后，再发起一笔入库，它会排在队列里">追加排队入库</button>
+      </div>
+      <div id="jobs" class="jobs"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>换号</h2>
+        <span id="switch-status" class="pill neutral">未受理</span>
+      </div>
+      <form id="switch-form" autocomplete="off">
+        <label class="field">
+          <span>账号标签</span>
+          <input id="switch-label" type="text" maxlength="60" value="新账号">
+        </label>
+        <label class="field">
+          <span>连接配置（DSN）</span>
+          <textarea id="switch-dsn" rows="3" spellcheck="false"></textarea>
+        </label>
+        <div class="row">
+          <button type="submit" class="primary">发起换号</button>
+          <button type="button" id="btn-fill-valid" class="ghost">填入有效配置</button>
+          <button type="button" id="btn-fill-invalid" class="ghost">填入无效配置</button>
+        </div>
+      </form>
+      <div id="switch-error" class="switch-error" hidden></div>
+      <div id="switch-attempts" class="attempts"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>连接名额</h2>
+        <span class="hint">试连也占名额；借出后不再被换号打断</span>
+      </div>
+      <div id="slots" class="slots"></div>
+      <div class="queue-box">
+        <span class="muted">等候队列</span>
+        <div id="queue" class="chips"><span class="muted">空</span></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>已提交订单</h2>
+        <span class="hint">来自各事务提交后的记录</span>
+      </div>
+      <div id="orders" class="orders"></div>
+    </section>
+
+    <section class="card span-2">
+      <div class="card-head">
+        <h2>事件流</h2>
+        <span class="hint">最新在前</span>
+      </div>
+      <ol id="events" class="events"></ol>
+    </section>
+
+    <section class="card span-2 guide">
+      <div class="card-head"><h2>演练脚本</h2></div>
+      <ol>
+        <li>连续点两次 <strong>挂起入库 A</strong>（或 A、B 各一次），两个名额被占用，事务保持打开。</li>
+        <li>点 <strong>追加排队入库</strong>，它没有名额可用，留在队列里，尚未确定账号。</li>
+        <li>此时用 <strong>有效配置</strong> 发起换号：受理后队列不动，先等名额；任一挂起事务提交释放名额，试连立即开始。</li>
+        <li>再挂起一笔，观察它是否因试连成功而改用新账号；已借到连接的事务不受影响，照常提交。</li>
+        <li>重置演练后，用 <strong>无效配置</strong> 发起换号：试连失败会报错，排队入库继续用旧账号。</li>
+        <li>释放一个名额：<strong>连接名额</strong> 里显示正在试连，占用数始终不超过 2。</li>
+      </ol>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

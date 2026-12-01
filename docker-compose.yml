@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d orders"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    # The drill cares about application connections, not DB tuning.  Keep the
+    # server limit comfortably above the app's hard cap of two.
+    command: >
+      postgres -c max_connections=20 -c log_min_duration_statement=0
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      OLD_DATABASE_URL: postgresql://order_old:oldpass@db:5432/orders
+      CANDIDATE_DATABASE_URL: postgresql://order_new:newpass@db:5432/orders
+      INVALID_DATABASE_URL: postgresql://order_new:wrongpass@db:5432/orders
+      OLD_ACCOUNT_LABEL: 旧账号
+      CANDIDATE_ACCOUNT_LABEL: 新账号
+      DB_CONNECT_TIMEOUT: "5"
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
